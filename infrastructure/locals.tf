@@ -1,6 +1,6 @@
 locals {
   tags = {
-    project     = var.project_name
-    deployment  = "Terraform"
+    project    = var.project_name
+    deployment = "Terraform"
   }
 }

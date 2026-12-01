@@ -134,8 +134,11 @@ __queuestorage__
 __azurite_db*__.json
 .python_packages
 
-.tfvars
+# Terraform state and local configuration can contain secrets.
+*.tfvars
+*.tfvars.json
+*.tfstate*
+*.tfplan
 backend.tf
-.terraform
-.terraform*
+.terraform/
 tf.plan

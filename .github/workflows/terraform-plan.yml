@@ -1,0 +1,98 @@
+name: Terraform validation and plan
+
+on:
+  pull_request:
+    branches:
+      - prod
+    paths:
+      - "infrastructure/**"
+      - ".github/workflows/terraform-plan.yml"
+      - ".github/scripts/terraform-plan.sh"
+      - "tests/test_terraform_plan.py"
+  push:
+    branches:
+      - prod
+      - timwipiiti-benseman-azure-deployment
+    paths:
+      - "infrastructure/**"
+      - ".github/workflows/terraform-plan.yml"
+      - ".github/scripts/terraform-plan.sh"
+      - "tests/test_terraform_plan.py"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: infrastructure
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.11.1
+          terraform_wrapper: false
+      - run: terraform fmt -check -recursive
+      - run: terraform init -backend=false -input=false -lockfile=readonly
+      - run: terraform validate -no-color
+      - name: Test plan output handling
+        working-directory: .
+        run: python3 -m unittest discover -s tests -p test_terraform_plan.py
+
+  plan:
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/prod' || github.ref == 'refs/heads/timwipiiti-benseman-azure-deployment')
+    needs: validate
+    runs-on: ubuntu-latest
+    environment: prod
+    permissions:
+      contents: read
+      id-token: write
+    concurrency:
+      group: terraform-prod
+      cancel-in-progress: false
+    defaults:
+      run:
+        working-directory: infrastructure
+    env:
+      ARM_USE_OIDC: "true"
+      ARM_USE_AZUREAD: "true"
+      ARM_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+      ARM_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+      ARM_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      TF_IN_AUTOMATION: "true"
+      TFSTATE_STORAGE_ACCOUNT: ${{ vars.TFSTATE_STORAGE_ACCOUNT }}
+      TFSTATE_CONTAINER: ${{ vars.TFSTATE_CONTAINER }}
+      TFSTATE_KEY: ${{ vars.TFSTATE_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.11.1
+          terraform_wrapper: false
+      - name: Login to Azure
+        uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Verify the existing state blob
+        run: |
+          if [[ -z "$TFSTATE_STORAGE_ACCOUNT" || -z "$TFSTATE_CONTAINER" || -z "$TFSTATE_KEY" ]]; then
+            echo "::error::Set the Terraform state environment variables before planning."
+            exit 1
+          fi
+          az storage blob show --auth-mode login \
+            --account-name "$TFSTATE_STORAGE_ACCOUNT" \
+            --container-name "$TFSTATE_CONTAINER" \
+            --name "$TFSTATE_KEY" --output none
+      - name: Initialize Terraform
+        run: |
+          terraform init -input=false -lockfile=readonly \
+            -backend-config="storage_account_name=$TFSTATE_STORAGE_ACCOUNT" \
+            -backend-config="container_name=$TFSTATE_CONTAINER" \
+            -backend-config="key=$TFSTATE_KEY"
+      - name: Plan and summarize changes
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/terraform-plan.sh"
