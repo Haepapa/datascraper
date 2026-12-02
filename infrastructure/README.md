@@ -49,8 +49,9 @@ resource types and actions, separating detected drift from proposed changes.
 A private, full plan review is still required before applying changes. If
 planning fails, run it privately to inspect the diagnostics.
 
-The existing application workflow builds and deploys on a `prod` push. Review
-its authentication and branch protections before enabling deployment.
+The application workflow ignores Terraform-related files, `.gitignore`, and
+its own workflow file. Other `prod` pushes still build and deploy the app.
+Review its authentication and branch protections before enabling deployment.
 
 On Linux Consumption, the current deployment action uses a one-year SAS URL for
 the application package while `AzureWebJobsStorage` is a connection string.

@@ -12,7 +12,6 @@ on:
   push:
     branches:
       - prod
-      - timwipiiti-benseman-azure-deployment
     paths:
       - "infrastructure/**"
       - ".github/workflows/terraform-plan.yml"
@@ -43,7 +42,7 @@ jobs:
         run: python3 -m unittest discover -s tests -p test_terraform_plan.py
 
   plan:
-    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/prod' || github.ref == 'refs/heads/timwipiiti-benseman-azure-deployment')
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/prod'
     needs: validate
     runs-on: ubuntu-latest
     environment: prod
