@@ -49,6 +49,15 @@ resource types and actions, separating detected drift from proposed changes.
 A private, full plan review is still required before applying changes. If
 planning fails, run it privately to inspect the diagnostics.
 
+The provider lock file must include checksums for GitHub's Linux x64 runner
+and your development platform. For example, after updating providers on Apple
+Silicon:
+
+```bash
+terraform -chdir=infrastructure providers lock \
+  -platform=linux_amd64 -platform=darwin_arm64
+```
+
 The application workflow ignores Terraform-related files, `.gitignore`, and
 its own workflow file. Other `prod` pushes still build and deploy the app.
 Review its authentication and branch protections before enabling deployment.
