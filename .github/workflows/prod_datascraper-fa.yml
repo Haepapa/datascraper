@@ -4,6 +4,13 @@ on:
   push:
     branches:
       - prod
+    paths-ignore:
+      - "infrastructure/**"
+      - ".github/scripts/terraform-plan.sh"
+      - ".github/workflows/terraform-plan.yml"
+      - ".github/workflows/prod_datascraper-fa.yml"
+      - ".gitignore"
+      - "tests/test_terraform_plan.py"
   workflow_dispatch:
 
 env:

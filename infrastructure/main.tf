@@ -17,7 +17,7 @@ resource "azurerm_storage_account" "storage" {
   location                 = azurerm_resource_group.rg.location
   account_tier             = "Standard"
   account_replication_type = "LRS"
-  tags                    = local.tags
+  tags                     = local.tags
 }
 
 resource "azurerm_storage_container" "data" {
@@ -44,17 +44,19 @@ resource "azurerm_application_insights" "insite" {
 }
 
 resource "azurerm_linux_function_app" "functionapp" {
-  name                       = "${var.project_name}-fa"
-  location                   = azurerm_resource_group.rg.location
-  resource_group_name        = azurerm_resource_group.rg.name
-  service_plan_id            = azurerm_service_plan.plan.id
-  storage_account_name       = azurerm_storage_account.storage.name
-  storage_account_access_key = azurerm_storage_account.storage.primary_access_key
-  https_only                 = true
+  name                        = "${var.project_name}-fa"
+  location                    = azurerm_resource_group.rg.location
+  resource_group_name         = azurerm_resource_group.rg.name
+  service_plan_id             = azurerm_service_plan.plan.id
+  storage_account_name        = azurerm_storage_account.storage.name
+  storage_account_access_key  = azurerm_storage_account.storage.primary_access_key
+  https_only                  = true
   functions_extension_version = "~4"
-  tags = local.tags
+  tags                        = local.tags
 
   site_config {
+    application_insights_connection_string = azurerm_application_insights.insite.connection_string
+
     application_stack {
       python_version = "3.11"
     }
@@ -63,8 +65,6 @@ resource "azurerm_linux_function_app" "functionapp" {
   app_settings = {
     FUNCTIONS_WORKER_RUNTIME = "python"
     AzureWebJobsStorage      = azurerm_storage_account.storage.primary_connection_string
-    application_insights_connection_string = azurerm_application_insights.insite.connection_string
-    application_insights_key = azurerm_application_insights.insite.instrumentation_key
   }
 
   identity {
