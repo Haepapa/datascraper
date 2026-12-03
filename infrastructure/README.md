@@ -21,13 +21,14 @@ The environment uses these GitHub variables:
 | `TFSTATE_STORAGE_ACCOUNT` | Storage account containing the existing state |
 | `TFSTATE_CONTAINER` | Blob container containing the existing state |
 | `TFSTATE_KEY` | Exact state blob name or path |
+| `TFSTATE_SUBSCRIPTION_ID` | Subscription containing the state storage account |
 | `TFSTATE_RESOURCE_GROUP` | Resource group of the state storage account |
 
 The principal needs permissions to manage the application resources and
 `Storage Blob Data Contributor` on the state container. The state account can
 be in a different subscription in the same tenant. For a standard Blob endpoint,
-Terraform accesses the state directly, so the state subscription and resource
-group are not needed by the backend.
+the backend also needs the state account's subscription ID and resource group
+to discover its storage endpoint.
 
 The `prod` environment's branch restriction and approval settings govern which
 workflows can use the principal's Azure permissions. Protect the `prod` branch,
@@ -41,7 +42,9 @@ Pull requests targeting `prod` validate Terraform without Azure credentials.
 Changes to `infrastructure/` on `prod` run a Terraform plan against the existing
 remote state; the plan workflow can also be started manually once the workflow
 exists on the repository's default branch. It checks that the configured state
-blob exists before initializing Terraform. It never runs `terraform apply`.
+blob exists before initializing Terraform and supplies the state account's
+subscription and resource group separately from the application subscription.
+It never runs `terraform apply`.
 
 This repository is public, and Terraform state and plans can contain secrets.
 The workflow does not publish the raw plan or diagnostics; it reports only
@@ -69,6 +72,13 @@ solution requires managed-identity access to the package and corresponding
 deployment changes; do not remove the storage connection string until the app
 has been updated to use identity-based storage access.
 
+The Function App's `app_settings` are managed by the deployment process and
+Azure Functions platform as well as Terraform. Terraform therefore ignores
+changes to that map so an infrastructure apply does not remove package URLs or
+other platform-managed settings. Storage and Application Insights settings
+that have dedicated Terraform properties remain configured through those
+properties.
+
 ## Local Terraform
 
 If you used the previous setup, record the existing state location and move the
@@ -78,26 +88,35 @@ now declared in `provider.tf`. The old `.tfvars` file is no longer needed for
 authentication; keep both files private until the replacement setup is verified.
 
 For a local plan, sign in with Azure CLI and use an account with permissions on
-the application resources and `Storage Blob Data Contributor` on the state
-container. Azure's Owner role alone does not grant Blob data access through
-Microsoft Entra ID. Use the existing state location; never start with a new
-state blob for already-managed resources.
+the application resources. For Microsoft Entra access to state, the account
+also needs `Storage Blob Data Contributor` on the state container. Azure's
+Owner role alone does not grant Blob data access through Microsoft Entra ID.
+Alternatively, Terraform can look up the storage account key if your account
+has permission to list keys on that account. Use the existing state location;
+never start with a new state blob for already-managed resources.
 
 ```bash
 az login
 export ARM_SUBSCRIPTION_ID="<application subscription ID>"
-export ARM_USE_AZUREAD=true
+export ARM_USE_AZUREAD=false
 
-az storage blob show --auth-mode login \
+az storage blob show --auth-mode key \
   --account-name "<state storage account>" \
   --container-name "<state container>" \
   --name "<existing state blob>" --output none
 
 terraform -chdir=infrastructure init -reconfigure \
+  -backend-config="subscription_id=<state subscription ID>" \
+  -backend-config="resource_group_name=<state storage account resource group>" \
   -backend-config="storage_account_name=<state storage account>" \
   -backend-config="container_name=<state container>" \
-  -backend-config="key=<existing state blob>"
+  -backend-config="key=<existing state blob>" \
+  -backend-config="use_azuread_auth=false"
 terraform -chdir=infrastructure plan
 ```
+
+For Microsoft Entra authentication instead, set `ARM_USE_AZUREAD=true`, use
+`--auth-mode login` for the blob check, and pass
+`-backend-config="use_azuread_auth=true"` to `terraform init`.
 
 Local plans and state may contain sensitive data. Do not commit or share them.

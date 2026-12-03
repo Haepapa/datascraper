@@ -64,7 +64,10 @@ resource "azurerm_linux_function_app" "functionapp" {
 
   app_settings = {
     FUNCTIONS_WORKER_RUNTIME = "python"
-    AzureWebJobsStorage      = azurerm_storage_account.storage.primary_connection_string
+  }
+
+  lifecycle {
+    ignore_changes = [app_settings]
   }
 
   identity {
