@@ -3,19 +3,68 @@
 Terraform manages the Function App and its supporting resources. Application
 code is deployed separately by GitHub Actions.
 
-## Authentication and state
+## Terraform workflow
 
-The `prod` GitHub environment uses OpenID Connect federation with the Azure
-service principal. It does not need a client secret or a `.tfvars` file.
-Configure its federated credential for
-`repo:Haepapa/datascraper:environment:prod` and restrict the environment to the
-`prod` branch.
+`.github/workflows/terraform-plan.yml` runs when a change touches
+`infrastructure/` or the Terraform workflow files.
 
-The environment uses these GitHub variables:
+```mermaid
+flowchart LR
+    PR[PR into prod<br/>every commit] --> V[validate]
+    V -->|branch in this repo| P1[plan<br/>read-only]
+    V -->|fork| X[stop: no Azure access]
+    M[merge to prod] --> V2[validate] --> P2[plan<br/>save plan privately]
+    P2 -->|changes| G{{approval<br/>terraform-apply}}
+    P2 -->|no changes| D[done]
+    G -->|approved| A[apply saved plan]
+    G -->|rejected| D
+```
+
+- **Validate**: format, `terraform validate`, and script tests. No Azure access.
+- **PR plan**: runs on each new commit; newer commits cancel older runs. Uses a
+  read-only identity and does not lock state.
+- **Merge plan**: saves the plan to a private blob container, never as a
+  GitHub artifact.
+- **Apply**: waits for a `terraform-apply` reviewer, then applies exactly the
+  saved plan. Terraform rejects it if state changed after planning. The blob is
+  deleted afterwards.
+
+The repo is public and plans and state can contain secrets, so the logs show
+only resource types and actions. If a plan or apply fails, diagnose it
+privately.
+
+### Merge sequence
+
+```mermaid
+sequenceDiagram
+    participant GH as GitHub Actions
+    participant Az as Azure
+    participant You as Reviewer
+    GH->>Az: plan (prod identity)
+    GH->>Az: upload plan to TFPLAN_CONTAINER
+    GH-->>You: summary + approval request
+    You->>GH: approve
+    GH->>Az: download, verify SHA-256, apply
+    GH->>Az: delete plan blob
+```
+
+## Setup
+
+No secrets are needed. Each GitHub environment signs in with OIDC, which
+requires a federated credential on its Azure identity with subject
+`repo:Haepapa/datascraper:environment:<name>`.
+
+| Environment | Identity | Protection |
+| --- | --- | --- |
+| `terraform-pr` | Read-only plan identity | None (PR refs need it) |
+| `prod` | Deployment principal | Only the `prod` branch; no reviewers |
+| `terraform-apply` | Deployment principal | Only the `prod` branch; required reviewers; prevent self-review |
+
+Each environment needs these variables:
 
 | Variable | Purpose |
 | --- | --- |
-| `AZURE_CLIENT_ID` | Application/client ID of the service principal |
+| `AZURE_CLIENT_ID` | Client ID of that environment's identity |
 | `AZURE_TENANT_ID` | Microsoft Entra tenant ID |
 | `AZURE_SUBSCRIPTION_ID` | Subscription containing the application resources |
 | `TFSTATE_STORAGE_ACCOUNT` | Storage account containing the existing state |
@@ -23,34 +72,28 @@ The environment uses these GitHub variables:
 | `TFSTATE_KEY` | Exact state blob name or path |
 | `TFSTATE_SUBSCRIPTION_ID` | Subscription containing the state storage account |
 | `TFSTATE_RESOURCE_GROUP` | Resource group of the state storage account |
+| `TFPLAN_CONTAINER` | `prod` and `terraform-apply` only: private container for saved plans |
 
-The principal needs permissions to manage the application resources and
-`Storage Blob Data Contributor` on the state container. The state account can
-be in a different subscription in the same tenant. For a standard Blob endpoint,
-the backend also needs the state account's subscription ID and resource group
-to discover its storage endpoint.
+Azure roles:
 
-The `prod` environment's branch restriction and approval settings govern which
-workflows can use the principal's Azure permissions. Protect the `prod` branch,
-consider required environment reviewers, and grant the principal only the
-Azure roles needed for deployment. In particular, avoid subscription-wide
-role-management permissions unless they are explicitly required.
+- **Plan identity**: `Reader` on the app resource group and state storage
+  account, plus `Microsoft.Storage/storageAccounts/listKeys/action` and
+  `Microsoft.Web/sites/config/list/action` on the app resource group (the
+  provider reads these during refresh), and `Storage Blob Data Reader` on the
+  state container.
+- **Deployment principal**: manages the app resource group, with
+  `Storage Blob Data Contributor` on the state and plan containers. Avoid
+  subscription-wide or role-management permissions.
+- **Plan container**: no public access, with a lifecycle rule deleting blobs
+  after 1 day (covers rejected applies). Enable versioning and soft delete on
+  the state account.
 
-## GitHub workflows
+Repository settings:
 
-Pull requests targeting `prod` validate Terraform without Azure credentials.
-Changes to `infrastructure/` on `prod` run a Terraform plan against the existing
-remote state; the plan workflow can also be started manually once the workflow
-exists on the repository's default branch. It checks that the configured state
-blob exists before initializing Terraform and supplies the state account's
-subscription and resource group separately from the application subscription.
-It never runs `terraform apply`.
-
-This repository is public, and Terraform state and plans can contain secrets.
-The workflow does not publish the raw plan or diagnostics; it reports only
-resource types and actions, separating detected drift from proposed changes.
-A private, full plan review is still required before applying changes. If
-planning fails, run it privately to inspect the diagnostics.
+- Ruleset on `prod`: require a PR, an approval, and the `validate` check; block
+  force pushes and deletion.
+- Actions: require approval for workflows from outside contributors; default
+  `GITHUB_TOKEN` to read-only.
 
 The provider lock file must include checksums for GitHub's Linux x64 runner
 and your development platform. For example, after updating providers on Apple
