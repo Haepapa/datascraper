@@ -65,6 +65,8 @@ jobs:
       TFSTATE_STORAGE_ACCOUNT: ${{ vars.TFSTATE_STORAGE_ACCOUNT }}
       TFSTATE_CONTAINER: ${{ vars.TFSTATE_CONTAINER }}
       TFSTATE_KEY: ${{ vars.TFSTATE_KEY }}
+      TFSTATE_SUBSCRIPTION_ID: ${{ vars.TFSTATE_SUBSCRIPTION_ID }}
+      TFSTATE_RESOURCE_GROUP: ${{ vars.TFSTATE_RESOURCE_GROUP }}
     steps:
       - uses: actions/checkout@v4
       - uses: hashicorp/setup-terraform@v3
@@ -79,8 +81,8 @@ jobs:
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
       - name: Verify the existing state blob
         run: |
-          if [[ -z "$TFSTATE_STORAGE_ACCOUNT" || -z "$TFSTATE_CONTAINER" || -z "$TFSTATE_KEY" ]]; then
-            echo "::error::Set the Terraform state environment variables before planning."
+          if [[ -z "$TFSTATE_STORAGE_ACCOUNT" || -z "$TFSTATE_CONTAINER" || -z "$TFSTATE_KEY" || -z "$TFSTATE_SUBSCRIPTION_ID" || -z "$TFSTATE_RESOURCE_GROUP" ]]; then
+            echo "::error::Set all Terraform state location variables before planning."
             exit 1
           fi
           az storage blob show --auth-mode login \
@@ -92,6 +94,8 @@ jobs:
           terraform init -input=false -lockfile=readonly \
             -backend-config="storage_account_name=$TFSTATE_STORAGE_ACCOUNT" \
             -backend-config="container_name=$TFSTATE_CONTAINER" \
-            -backend-config="key=$TFSTATE_KEY"
+            -backend-config="key=$TFSTATE_KEY" \
+            -backend-config="subscription_id=$TFSTATE_SUBSCRIPTION_ID" \
+            -backend-config="resource_group_name=$TFSTATE_RESOURCE_GROUP"
       - name: Plan and summarize changes
         run: bash "$GITHUB_WORKSPACE/.github/scripts/terraform-plan.sh"
