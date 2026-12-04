@@ -1,5 +1,9 @@
-name: Terraform validation and plan
+name: Terraform
 
+# Fork PRs: validate only (no Azure access).
+# Same-repo PRs: validate + read-only plan on every commit (terraform-pr).
+# Push to prod: plan (prod), then apply the saved plan after approval
+# (terraform-apply).
 on:
   pull_request:
     branches:
@@ -7,7 +11,7 @@ on:
     paths:
       - "infrastructure/**"
       - ".github/workflows/terraform-plan.yml"
-      - ".github/scripts/terraform-plan.sh"
+      - ".github/scripts/terraform-*.sh"
       - "tests/test_terraform_plan.py"
   push:
     branches:
@@ -15,12 +19,22 @@ on:
     paths:
       - "infrastructure/**"
       - ".github/workflows/terraform-plan.yml"
-      - ".github/scripts/terraform-plan.sh"
+      - ".github/scripts/terraform-*.sh"
       - "tests/test_terraform_plan.py"
   workflow_dispatch:
 
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('terraform-pr-{0}', github.event.pull_request.number) || 'terraform-prod' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  TERRAFORM_VERSION: 1.11.1
+  TF_IN_AUTOMATION: "true"
+  ARM_USE_OIDC: "true"
+  ARM_USE_AZUREAD: "true"
 
 jobs:
   validate:
@@ -29,10 +43,12 @@ jobs:
       run:
         working-directory: infrastructure
     steps:
-      - uses: actions/checkout@v4
-      - uses: hashicorp/setup-terraform@v3
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          terraform_version: 1.11.1
+          persist-credentials: false
+      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3.1.2
+        with:
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
           terraform_wrapper: false
       - run: terraform fmt -check -recursive
       - run: terraform init -backend=false -input=false -lockfile=readonly
@@ -40,6 +56,50 @@ jobs:
       - name: Test plan output handling
         working-directory: .
         run: python3 -m unittest discover -s tests -p test_terraform_plan.py
+
+  pr-plan:
+    # Forks and Dependabot never receive Azure credentials.
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.actor != 'dependabot[bot]'
+    needs: validate
+    runs-on: ubuntu-latest
+    environment: terraform-pr
+    permissions:
+      contents: read
+      id-token: write
+    defaults:
+      run:
+        working-directory: infrastructure
+    env:
+      ARM_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+      ARM_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+      ARM_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      TFSTATE_STORAGE_ACCOUNT: ${{ vars.TFSTATE_STORAGE_ACCOUNT }}
+      TFSTATE_CONTAINER: ${{ vars.TFSTATE_CONTAINER }}
+      TFSTATE_KEY: ${{ vars.TFSTATE_KEY }}
+      TFSTATE_SUBSCRIPTION_ID: ${{ vars.TFSTATE_SUBSCRIPTION_ID }}
+      TFSTATE_RESOURCE_GROUP: ${{ vars.TFSTATE_RESOURCE_GROUP }}
+      # The read-only identity cannot take the state lock.
+      TF_PLAN_LOCK: "false"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3.1.2
+        with:
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
+          terraform_wrapper: false
+      - uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6 # v2.3.1
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Initialize Terraform
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/terraform-init.sh"
+      - name: Plan and summarize changes
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/terraform-plan.sh"
 
   plan:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/prod'
@@ -49,53 +109,125 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    concurrency:
-      group: terraform-prod
-      cancel-in-progress: false
     defaults:
       run:
         working-directory: infrastructure
     env:
-      ARM_USE_OIDC: "true"
-      ARM_USE_AZUREAD: "true"
       ARM_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
       ARM_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
       ARM_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
-      TF_IN_AUTOMATION: "true"
       TFSTATE_STORAGE_ACCOUNT: ${{ vars.TFSTATE_STORAGE_ACCOUNT }}
       TFSTATE_CONTAINER: ${{ vars.TFSTATE_CONTAINER }}
       TFSTATE_KEY: ${{ vars.TFSTATE_KEY }}
       TFSTATE_SUBSCRIPTION_ID: ${{ vars.TFSTATE_SUBSCRIPTION_ID }}
       TFSTATE_RESOURCE_GROUP: ${{ vars.TFSTATE_RESOURCE_GROUP }}
+      TFPLAN_CONTAINER: ${{ vars.TFPLAN_CONTAINER }}
+    outputs:
+      changes: ${{ steps.plan.outputs.changes }}
+      plan_blob: ${{ steps.upload.outputs.plan_blob }}
+      plan_sha256: ${{ steps.upload.outputs.plan_sha256 }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: hashicorp/setup-terraform@v3
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          terraform_version: 1.11.1
+          persist-credentials: false
+      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3.1.2
+        with:
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
           terraform_wrapper: false
-      - name: Login to Azure
-        uses: azure/login@v2
+      - uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6 # v2.3.1
         with:
           client-id: ${{ vars.AZURE_CLIENT_ID }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
-      - name: Verify the existing state blob
+      - name: Initialize Terraform
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/terraform-init.sh"
+      - run: echo "TF_PLAN_FILE=$RUNNER_TEMP/prod.tfplan" >>"$GITHUB_ENV"
+      - name: Plan and summarize changes
+        id: plan
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/terraform-plan.sh"
+      - name: Store the saved plan privately for apply
+        id: upload
+        if: steps.plan.outputs.changes == 'true'
         run: |
-          if [[ -z "$TFSTATE_STORAGE_ACCOUNT" || -z "$TFSTATE_CONTAINER" || -z "$TFSTATE_KEY" || -z "$TFSTATE_SUBSCRIPTION_ID" || -z "$TFSTATE_RESOURCE_GROUP" ]]; then
-            echo "::error::Set all Terraform state location variables before planning."
+          if [[ -z "$TFPLAN_CONTAINER" ]]; then
+            echo "::error::Set TFPLAN_CONTAINER before applying from GitHub."
             exit 1
           fi
-          az storage blob show --auth-mode login \
+          blob="datascraper/${GITHUB_RUN_ID}.tfplan"
+          az storage blob upload --auth-mode login --only-show-errors \
             --account-name "$TFSTATE_STORAGE_ACCOUNT" \
-            --container-name "$TFSTATE_CONTAINER" \
-            --name "$TFSTATE_KEY" --output none
+            --container-name "$TFPLAN_CONTAINER" \
+            --name "$blob" --file "$TF_PLAN_FILE" --overwrite --output none
+          echo "plan_blob=$blob" >>"$GITHUB_OUTPUT"
+          echo "plan_sha256=$(sha256sum "$TF_PLAN_FILE" | cut -d' ' -f1)" >>"$GITHUB_OUTPUT"
+      - name: Remove the local plan
+        if: always()
+        run: rm -f "$TF_PLAN_FILE"
+
+  apply:
+    if: needs.plan.outputs.changes == 'true'
+    needs: plan
+    runs-on: ubuntu-latest
+    # Required reviewers on this environment approve the plan above.
+    environment: terraform-apply
+    permissions:
+      contents: read
+      id-token: write
+    defaults:
+      run:
+        working-directory: infrastructure
+    env:
+      ARM_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+      ARM_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+      ARM_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      TFSTATE_STORAGE_ACCOUNT: ${{ vars.TFSTATE_STORAGE_ACCOUNT }}
+      TFSTATE_CONTAINER: ${{ vars.TFSTATE_CONTAINER }}
+      TFSTATE_KEY: ${{ vars.TFSTATE_KEY }}
+      TFSTATE_SUBSCRIPTION_ID: ${{ vars.TFSTATE_SUBSCRIPTION_ID }}
+      TFSTATE_RESOURCE_GROUP: ${{ vars.TFSTATE_RESOURCE_GROUP }}
+      TFPLAN_CONTAINER: ${{ vars.TFPLAN_CONTAINER }}
+      PLAN_BLOB: ${{ needs.plan.outputs.plan_blob }}
+      PLAN_SHA256: ${{ needs.plan.outputs.plan_sha256 }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3.1.2
+        with:
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
+          terraform_wrapper: false
+      - uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6 # v2.3.1
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
       - name: Initialize Terraform
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/terraform-init.sh"
+      - name: Download and verify the approved plan
         run: |
-          terraform init -input=false -lockfile=readonly \
-            -backend-config="storage_account_name=$TFSTATE_STORAGE_ACCOUNT" \
-            -backend-config="container_name=$TFSTATE_CONTAINER" \
-            -backend-config="key=$TFSTATE_KEY" \
-            -backend-config="subscription_id=$TFSTATE_SUBSCRIPTION_ID" \
-            -backend-config="resource_group_name=$TFSTATE_RESOURCE_GROUP"
-      - name: Plan and summarize changes
-        run: bash "$GITHUB_WORKSPACE/.github/scripts/terraform-plan.sh"
+          umask 077
+          echo "TF_PLAN_FILE=$RUNNER_TEMP/prod.tfplan" >>"$GITHUB_ENV"
+          TF_PLAN_FILE="$RUNNER_TEMP/prod.tfplan"
+          az storage blob download --auth-mode login --only-show-errors \
+            --account-name "$TFSTATE_STORAGE_ACCOUNT" \
+            --container-name "$TFPLAN_CONTAINER" \
+            --name "$PLAN_BLOB" --file "$TF_PLAN_FILE" --output none
+          echo "$PLAN_SHA256  $TF_PLAN_FILE" | sha256sum --check --quiet
+      - name: Apply the approved plan
+        # Terraform rejects the plan if state changed after it was created.
+        run: |
+          log="$RUNNER_TEMP/apply.log"
+          trap 'rm -f "$log"' EXIT
+          if ! terraform apply -input=false -no-color "$TF_PLAN_FILE" >"$log" 2>&1; then
+            echo "::error::Terraform apply failed. Detailed output is withheld because it may contain secrets; diagnose in a private environment."
+            exit 1
+          fi
+          grep -E '^Apply complete!' "$log" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Delete the plan
+        if: always()
+        run: |
+          rm -f "$TF_PLAN_FILE"
+          az storage blob delete --auth-mode login --only-show-errors \
+            --account-name "$TFSTATE_STORAGE_ACCOUNT" \
+            --container-name "$TFPLAN_CONTAINER" \
+            --name "$PLAN_BLOB" --output none || true

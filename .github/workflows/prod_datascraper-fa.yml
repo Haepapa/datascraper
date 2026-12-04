@@ -6,7 +6,7 @@ on:
       - prod
     paths-ignore:
       - "infrastructure/**"
-      - ".github/scripts/terraform-plan.sh"
+      - ".github/scripts/terraform-*.sh"
       - ".github/workflows/terraform-plan.yml"
       - ".github/workflows/prod_datascraper-fa.yml"
       - ".gitignore"
