@@ -732,7 +732,7 @@ function handleFormSubmit(e) {
     
     // This is where you would send the data to your backend
     console.log('Data ready to be sent to backend:', urlData);
-    sendJsonToFunction(urlData, 'data', 'urls.json');
+    sendJsonToFunction(urlData);
 }
 
 /**
@@ -789,20 +789,14 @@ function escapeHtml(unsafe) {
 }
 
 /**
- * Overwrites a blob in the specified storage container with the provided JSON data via a backend API call.
+ * Updates the app's URL list through the backend API.
  *
  * @param {Object} data - The JSON-serializable data to store.
- * @param {string} container - The storage container name.
- * @param {string} blob - The blob name to overwrite.
  * @returns {Promise<boolean>} Resolves to true if the operation succeeds, or false if it fails.
  */
-async function sendJsonToFunction(data, container, blob) {
+async function sendJsonToFunction(data) {
   try {
-    const url = `/api/overwrite_blob?container=${encodeURIComponent(
-      container
-    )}&blob=${encodeURIComponent(blob)}`;
-
-    const response = await fetch(url, {
+    const response = await fetch("/api/overwrite_blob", {
       method: "POST",
       headers: {
         "Content-Type": "application/json",

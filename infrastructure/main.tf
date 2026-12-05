@@ -43,6 +43,8 @@ resource "azurerm_application_insights" "insite" {
   tags                = local.tags
 }
 
+data "azurerm_client_config" "current" {}
+
 resource "azurerm_linux_function_app" "functionapp" {
   name                        = "${var.project_name}-fa"
   location                    = azurerm_resource_group.rg.location
@@ -59,6 +61,24 @@ resource "azurerm_linux_function_app" "functionapp" {
 
     application_stack {
       python_version = "3.11"
+    }
+  }
+
+  auth_settings_v2 {
+    auth_enabled           = true
+    require_authentication = true
+    unauthenticated_action = "RedirectToLoginPage"
+    default_provider       = "azureactivedirectory"
+
+    active_directory_v2 {
+      client_id                  = var.function_auth_client_id
+      tenant_auth_endpoint       = "https://login.microsoftonline.com/${data.azurerm_client_config.current.tenant_id}/v2.0"
+      client_secret_setting_name = "MICROSOFT_PROVIDER_AUTHENTICATION_SECRET"
+      allowed_identities         = [var.function_auth_allowed_identity]
+    }
+
+    login {
+      token_store_enabled = true
     }
   }
 
