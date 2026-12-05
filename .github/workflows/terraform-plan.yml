@@ -55,7 +55,7 @@ jobs:
       - run: terraform validate -no-color
       - name: Test plan output handling
         working-directory: .
-        run: python3 -m unittest discover -s tests -p test_terraform_plan.py
+        run: python3 -m unittest discover -s tests -p 'test_*.py'
 
   pr-plan:
     # Forks and Dependabot never receive Azure credentials.
@@ -81,6 +81,8 @@ jobs:
       TFSTATE_KEY: ${{ vars.TFSTATE_KEY }}
       TFSTATE_SUBSCRIPTION_ID: ${{ vars.TFSTATE_SUBSCRIPTION_ID }}
       TFSTATE_RESOURCE_GROUP: ${{ vars.TFSTATE_RESOURCE_GROUP }}
+      TF_VAR_function_auth_client_id: ${{ vars.FUNCTION_AUTH_CLIENT_ID }}
+      TF_VAR_function_auth_allowed_identity: ${{ vars.FUNCTION_AUTH_ALLOWED_IDENTITY }}
       # The read-only identity cannot take the state lock.
       TF_PLAN_LOCK: "false"
     steps:
@@ -122,6 +124,8 @@ jobs:
       TFSTATE_SUBSCRIPTION_ID: ${{ vars.TFSTATE_SUBSCRIPTION_ID }}
       TFSTATE_RESOURCE_GROUP: ${{ vars.TFSTATE_RESOURCE_GROUP }}
       TFPLAN_CONTAINER: ${{ vars.TFPLAN_CONTAINER }}
+      TF_VAR_function_auth_client_id: ${{ vars.FUNCTION_AUTH_CLIENT_ID }}
+      TF_VAR_function_auth_allowed_identity: ${{ vars.FUNCTION_AUTH_ALLOWED_IDENTITY }}
     outputs:
       changes: ${{ steps.plan.outputs.changes }}
       plan_blob: ${{ steps.upload.outputs.plan_blob }}
@@ -186,6 +190,8 @@ jobs:
       TFSTATE_SUBSCRIPTION_ID: ${{ vars.TFSTATE_SUBSCRIPTION_ID }}
       TFSTATE_RESOURCE_GROUP: ${{ vars.TFSTATE_RESOURCE_GROUP }}
       TFPLAN_CONTAINER: ${{ vars.TFPLAN_CONTAINER }}
+      TF_VAR_function_auth_client_id: ${{ vars.FUNCTION_AUTH_CLIENT_ID }}
+      TF_VAR_function_auth_allowed_identity: ${{ vars.FUNCTION_AUTH_ALLOWED_IDENTITY }}
       PLAN_BLOB: ${{ needs.plan.outputs.plan_blob }}
       PLAN_SHA256: ${{ needs.plan.outputs.plan_sha256 }}
     steps:

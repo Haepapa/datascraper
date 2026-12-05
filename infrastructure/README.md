@@ -73,6 +73,24 @@ Each environment needs these variables:
 | `TFSTATE_SUBSCRIPTION_ID` | Subscription containing the state storage account |
 | `TFSTATE_RESOURCE_GROUP` | Resource group of the state storage account |
 | `TFPLAN_CONTAINER` | `prod` and `terraform-apply` only: private container for saved plans |
+| `FUNCTION_AUTH_CLIENT_ID` | Entra app registration client ID used for sign-in |
+| `FUNCTION_AUTH_ALLOWED_IDENTITY` | Entra object ID of the one user allowed to sign in |
+
+### Function App sign-in
+
+App Service Authentication requires Microsoft Entra sign-in for every HTTP
+request and allows only the configured identity. Create a single-tenant app
+registration with the redirect URI
+`https://datascraper-fa.azurewebsites.net/.auth/login/aad/callback`. Store its
+client ID and the user's Entra object ID as the two variables above in
+`terraform-pr`, `prod`, and `terraform-apply`. Add the app registration's client
+secret in the Function App's Azure application settings as
+`MICROSOFT_PROVIDER_AUTHENTICATION_SECRET`; do not put the secret in Terraform
+variables or GitHub variables.
+
+The blob write endpoint ignores caller-supplied paths and only writes
+`data/urls.json`. App Service Authentication protects it and the UI behind
+Microsoft sign-in.
 
 Azure roles:
 
@@ -118,9 +136,8 @@ has been updated to use identity-based storage access.
 The Function App's `app_settings` are managed by the deployment process and
 Azure Functions platform as well as Terraform. Terraform therefore ignores
 changes to that map so an infrastructure apply does not remove package URLs or
-other platform-managed settings. Storage and Application Insights settings
-that have dedicated Terraform properties remain configured through those
-properties.
+other platform-managed settings. The Entra authentication configuration is
+managed separately through Terraform's `auth_settings_v2` block.
 
 ## Local Terraform
 
