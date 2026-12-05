@@ -6,3 +6,4 @@ azure-functions
 aiofiles
 aiohttp
 azure-storage-blob
+requests

@@ -60,6 +60,7 @@ jobs:
   deploy:
     runs-on: ubuntu-latest
     needs: build
+    environment: prod
     permissions:
       id-token: write
       contents: read
@@ -76,9 +77,9 @@ jobs:
       - name: Login to Azure
         uses: azure/login@v2
         with:
-          client-id: ${{ secrets.AZUREAPPSERVICE_CLIENTID_F3D2257E13744D76AA07199ECBD32FBA }}
-          tenant-id: ${{ secrets.AZUREAPPSERVICE_TENANTID_7F078C3B39B546448A51211E82BE1347 }}
-          subscription-id: ${{ secrets.AZUREAPPSERVICE_SUBSCRIPTIONID_30419BF25745486CAAF9A40D00D4E286 }}
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
 
       - name: Deploy to Azure Functions
         uses: Azure/functions-action@v1

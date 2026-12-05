@@ -27,3 +27,9 @@ uv venv --python 3.11
 uv python pin 3.11
 ```
 `ctrl+shit+p` and select venv python for interpreter.
+
+## Deployment
+
+The `prod` branch deploys the Function App using GitHub Actions and Azure
+federation. See [infrastructure/README.md](infrastructure/README.md) for
+Terraform state, permissions, and the plan-only workflow.
